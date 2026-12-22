@@ -4,9 +4,20 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -25,13 +36,8 @@ fun VhbLiveAudioApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Tạo tên/email riêng cho từng máy để test nhiều điện thoại cùng lúc
-    val deviceUserId = remember { (100..999).random() }
-    val currentEmail = remember { "sv$deviceUserId@vhb.edu.vn" }
-    val currentName = remember { "SV $deviceUserId" }
-
+    var currentUser by remember { mutableStateOf<AuthUser?>(null) }
     var currentScreen by remember { mutableStateOf("M01") }
-    var pendingEmail by remember { mutableStateOf("") }
     var selectedRoom by remember { mutableStateOf<RoomItem?>(null) }
     var currentRole by remember { mutableStateOf(RoomRole.LISTENER) }
     var currentLkUrl by remember { mutableStateOf("") }
@@ -39,7 +45,6 @@ fun VhbLiveAudioApp() {
 
     val rooms = remember { mutableStateListOf<RoomItem>() }
 
-    // Tự tải danh sách phòng thật từ Render mỗi khi mở Trang chủ (M06)
     LaunchedEffect(currentScreen) {
         if (currentScreen == "M06") {
             val serverRooms = NetworkClient.fetchRooms()
@@ -50,53 +55,84 @@ fun VhbLiveAudioApp() {
 
     when (currentScreen) {
         "M01" -> LoginScreen(
-            onLoginSuccess = {
-                scope.launch {
-                    NetworkClient.login(currentEmail, currentName)
-                    currentScreen = "M06"
-                }
+            onLoginSuccess = { user ->
+                currentUser = user
+                currentScreen = "M06"
             },
             onGoToRegister = { currentScreen = "M02" }
         )
         "M02" -> RegisterScreen(
-            onRegisterSuccess = { email ->
-                pendingEmail = email
-                currentScreen = "M03"
+            onRegisterSuccess = { user ->
+                currentUser = user
+                Toast.makeText(context, "Đăng ký thành công!", Toast.LENGTH_SHORT).show()
+                currentScreen = "M06"
             },
             onBackToLogin = { currentScreen = "M01" }
         )
-        "M03" -> VerifyEmailScreen(
-            email = pendingEmail,
-            onVerified = { currentScreen = "M06" }
-        )
-        "M06" -> MainHomeScreen(
-            rooms = rooms,
-            onJoinRoom = { room, _ ->
-                scope.launch {
-                    val res = NetworkClient.joinRoom(room.id, currentEmail, currentName)
-                    res.onSuccess { joined ->
-                        selectedRoom = joined.room
-                        currentRole = RoomRole.LISTENER
-                        currentLkUrl = joined.livekitUrl
-                        currentLkToken = joined.token
-                        currentScreen = "M09"
-                    }.onFailure {
-                        Toast.makeText(context, it.message ?: "Lỗi vào phòng", Toast.LENGTH_SHORT).show()
+        "M06" -> {
+            val user = currentUser
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (user?.role == "ADMIN") {
+                    Surface(color = VhbNavy, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Chế độ Quản trị viên", color = Color.White, fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = { currentScreen = "ADMIN" },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+                            ) {
+                                Text("Quản lý User", color = VhbNavy, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
-            },
-            onCreateRoomClick = { currentScreen = "M07" },
-            onLogout = { currentScreen = "M01" }
-        )
+                Box(modifier = Modifier.weight(1f)) {
+                    MainHomeScreen(
+                        rooms = rooms,
+                        onJoinRoom = { room, _ ->
+                            if (user == null) return@MainHomeScreen
+                            scope.launch {
+                                val res = NetworkClient.joinRoom(room.id, user.email, user.name)
+                                res.onSuccess { joined ->
+                                    selectedRoom = joined.room
+                                    currentRole = RoomRole.LISTENER
+                                    currentLkUrl = joined.livekitUrl
+                                    currentLkToken = joined.token
+                                    currentScreen = "M09"
+                                }.onFailure {
+                                    Toast.makeText(context, it.message ?: "Lỗi vào phòng", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onCreateRoomClick = { currentScreen = "M07" },
+                        onLogout = {
+                            currentUser = null
+                            currentScreen = "M01"
+                        }
+                    )
+                }
+            }
+        }
+        "ADMIN" -> {
+            val adminEmail = currentUser?.email ?: ""
+            AdminPanelScreen(
+                adminEmail = adminEmail,
+                onBack = { currentScreen = "M06" }
+            )
+        }
         "M07" -> CreateRoomScreen(
             onBack = { currentScreen = "M06" },
             onRoomCreated = { newRoom ->
+                val user = currentUser ?: return@CreateRoomScreen
                 scope.launch {
                     val res = NetworkClient.createRoom(
                         name = newRoom.name,
                         topic = newRoom.topic,
-                        hostEmail = currentEmail,
-                        hostName = currentName,
+                        hostEmail = user.email,
+                        hostName = user.name,
                         isPrivate = newRoom.isPrivate
                     )
                     res.onSuccess { created ->
@@ -115,11 +151,80 @@ fun VhbLiveAudioApp() {
             RoomScreen(
                 room = room,
                 initialRole = currentRole,
-                currentUserName = currentName,
+                currentUserName = currentUser?.name ?: "User",
                 livekitUrl = currentLkUrl,
                 livekitToken = currentLkToken,
                 onLeave = { currentScreen = "M06" }
             )
+        }
+    }
+}
+
+@Composable
+fun AdminPanelScreen(adminEmail: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val users = remember { mutableStateListOf<AuthUser>() }
+
+    fun reload() {
+        scope.launch {
+            NetworkClient.fetchAllUsers(adminEmail).onSuccess {
+                users.clear()
+                users.addAll(it)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    Column(modifier = Modifier.fillMaxSize().background(VhbBg).padding(20.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Quản trị tài khoản", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = VhbNavy)
+            OutlinedButton(onClick = onBack, shape = RoundedCornerShape(12.dp)) {
+                Text("Quay lại", color = VhbNavy)
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(users) { u ->
+                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${u.name} (${u.role})", fontWeight = FontWeight.Bold)
+                            Text(u.email, fontSize = 13.sp, color = Color.Gray)
+                            if (u.isLocked) Text("Đang bị khóa", fontSize = 12.sp, color = Color.Red)
+                        }
+                        if (u.role != "ADMIN") {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        NetworkClient.toggleLockUser(adminEmail, u.email, !u.isLocked)
+                                            .onSuccess {
+                                                Toast.makeText(context, if (!u.isLocked) "Đã khóa" else "Đã mở khóa", Toast.LENGTH_SHORT).show()
+                                                reload()
+                                            }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (u.isLocked) VhbGreen else Color.Red
+                                ),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(if (u.isLocked) "Mở khóa" else "Khóa", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
