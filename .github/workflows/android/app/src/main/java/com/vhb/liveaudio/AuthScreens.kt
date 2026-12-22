@@ -12,244 +12,167 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
-    onLoginSuccess: () -> Unit,
+    onLoginSuccess: (AuthUser) -> Unit,
     onGoToRegister: () -> Unit
 ) {
-    var email by remember { mutableStateOf("linh@vhb.edu.vn") }
-    var password by remember { mutableStateOf("123456") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    Column(modifier = Modifier.fillMaxSize().background(VhbBg)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(VhbGold, RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-                .padding(bottom = 4.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(VhbNavy, RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp))
-                    .padding(horizontal = 24.dp, vertical = 48.dp)
-            ) {
-                Text("VHB Live Audio", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "Phòng trò chuyện audio dành cho sinh viên Trường Đại học Victoria Hòa Bình",
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 14.sp
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(modifier = Modifier.height(16.dp))
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it; errorMessage = null },
-                placeholder = { Text("Email trường") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it; errorMessage = null },
-                placeholder = { Text("Mật khẩu") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (errorMessage != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(errorMessage!!, color = VhbRed, fontSize = 13.sp, modifier = Modifier.fillMaxWidth())
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-            Button(
-                onClick = {
-                    when {
-                        email.isBlank() || password.isBlank() -> errorMessage = "Vui lòng nhập đầy đủ email và mật khẩu"
-                        !email.contains("@") -> errorMessage = "Email không hợp lệ"
-                        else -> onLoginSuccess()
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = VhbNavy),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(52.dp)
-            ) {
-                Text("Đăng nhập", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { errorMessage = "Liên hệ quản trị viên để cấp lại mật khẩu" }) {
-                    Text("Quên mật khẩu?", color = VhbNavy, fontWeight = FontWeight.SemiBold)
-                }
-                TextButton(onClick = onGoToRegister) {
-                    Text("Đăng ký", color = VhbNavy, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun RegisterScreen(
-    onRegisterSuccess: (String) -> Unit,
-    onBackToLogin: () -> Unit
-) {
+    val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize().background(VhbBg).padding(24.dp)) {
-        Spacer(modifier = Modifier.height(24.dp))
-        Text("Tạo tài khoản", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = VhbNavy)
-        Spacer(modifier = Modifier.height(6.dp))
-        Text("Dùng email trường để đăng ký", color = Color.Gray, fontSize = 14.sp)
+    Column(
+        modifier = Modifier.fillMaxSize().background(VhbBg).padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("VHB Live Audio", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = VhbNavy)
+        Text("Đăng nhập bằng Email / Gmail", color = Color.Gray, fontSize = 14.sp)
         Spacer(modifier = Modifier.height(24.dp))
 
         OutlinedTextField(
             value = email,
-            onValueChange = { email = it; errorMessage = null },
-            label = { Text("Email trường") },
+            onValueChange = { email = it; errorMessage = "" },
+            label = { Text("Email / Gmail") },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
         OutlinedTextField(
             value = password,
-            onValueChange = { password = it; errorMessage = null },
+            onValueChange = { password = it; errorMessage = "" },
             label = { Text("Mật khẩu") },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(14.dp))
+
+        if (errorMessage.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(errorMessage, color = Color.Red, fontSize = 13.sp)
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+        Button(
+            onClick = {
+                if (email.isBlank() || password.isBlank()) {
+                    errorMessage = "Vui lòng nhập đủ email và mật khẩu"
+                    return@Button
+                }
+                isLoading = true
+                scope.launch {
+                    val res = NetworkClient.login(email.trim(), password)
+                    isLoading = false
+                    res.onSuccess { onLoginSuccess(it) }
+                        .onFailure { errorMessage = it.message ?: "Đăng nhập thất bại" }
+                }
+            },
+            enabled = !isLoading,
+            colors = ButtonDefaults.buttonColors(containerColor = VhbNavy),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+        ) {
+            Text(if (isLoading) "Đang đăng nhập..." else "Đăng nhập", fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        TextButton(onClick = onGoToRegister) {
+            Text("Chưa có tài khoản? Đăng ký ngay", color = VhbNavy)
+        }
+    }
+}
+
+@Composable
+fun RegisterScreen(
+    onRegisterSuccess: (AuthUser) -> Unit,
+    onBackToLogin: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(VhbBg).padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("Tạo tài khoản mới", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = VhbNavy)
+        Spacer(modifier = Modifier.height(20.dp))
+
         OutlinedTextField(
-            value = confirmPassword,
-            onValueChange = { confirmPassword = it; errorMessage = null },
-            label = { Text("Nhập lại mật khẩu") },
+            value = name,
+            onValueChange = { name = it; errorMessage = "" },
+            label = { Text("Tên hiển thị") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it; errorMessage = "" },
+            label = { Text("Email / Gmail") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it; errorMessage = "" },
+            label = { Text("Mật khẩu (tối thiểu 6 ký tự)") },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (errorMessage != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(errorMessage!!, color = VhbRed, fontSize = 13.sp)
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        Button(
-            onClick = {
-                when {
-                    !email.endsWith(".edu.vn") -> errorMessage = "Email phải thuộc tên miền trường (.edu.vn)"
-                    password.length < 6 -> errorMessage = "Mật khẩu tối thiểu 6 ký tự"
-                    password != confirmPassword -> errorMessage = "Hai mật khẩu không khớp"
-                    else -> onRegisterSuccess(email)
-                }
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = VhbNavy),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) {
-            Text("Đăng ký", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Đã có tài khoản?", color = Color.Gray)
-            TextButton(onClick = onBackToLogin) {
-                Text("Đăng nhập", color = VhbNavy, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-fun VerifyEmailScreen(
-    email: String,
-    onVerified: () -> Unit
-) {
-    var otp by remember { mutableStateOf("") }
-    var secondsLeft by remember { mutableIntStateOf(600) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(secondsLeft) {
-        if (secondsLeft > 0) {
-            delay(1000)
-            secondsLeft -= 1
-        }
-    }
-
-    val mm = secondsLeft / 60
-    val ss = secondsLeft % 60
-
-    Column(modifier = Modifier.fillMaxSize().background(VhbBg).padding(24.dp)) {
-        Spacer(modifier = Modifier.height(24.dp))
-        Text("Xác thực email", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = VhbNavy)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text("Mã 6 chữ số đã gửi tới $email", color = Color.Gray, fontSize = 14.sp)
-        Spacer(modifier = Modifier.height(24.dp))
-
-        OutlinedTextField(
-            value = otp,
-            onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) { otp = it; errorMessage = null } },
-            placeholder = { Text("Nhập 6 chữ số (VD: 123456)") },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = if (secondsLeft > 0) "Mã hết hạn sau %02d:%02d".format(mm, ss) else "Mã đã hết hạn",
-            color = if (secondsLeft > 0) Color.Gray else VhbRed,
-            fontSize = 13.sp
-        )
-        if (errorMessage != null) {
+        if (errorMessage.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(errorMessage!!, color = VhbRed, fontSize = 13.sp)
+            Text(errorMessage, color = Color.Red, fontSize = 13.sp)
         }
 
-        Spacer(modifier = Modifier.weight(1f))
-
+        Spacer(modifier = Modifier.height(20.dp))
         Button(
             onClick = {
                 when {
-                    secondsLeft == 0 -> errorMessage = "Mã đã hết hạn, vui lòng gửi lại mã"
-                    otp.length != 6 -> errorMessage = "Vui lòng nhập đủ 6 chữ số"
-                    else -> onVerified()
+                    name.isBlank() -> errorMessage = "Vui lòng nhập tên hiển thị"
+                    !email.contains("@") || !email.contains(".") -> errorMessage = "Email không hợp lệ"
+                    password.length < 6 -> errorMessage = "Mật khẩu phải từ 6 ký tự trở lên"
+                    else -> {
+                        isLoading = true
+                        scope.launch {
+                            val res = NetworkClient.register(email.trim(), password, name.trim())
+                            isLoading = false
+                            res.onSuccess { onRegisterSuccess(it) }
+                                .onFailure { errorMessage = it.message ?: "Đăng ký thất bại" }
+                        }
+                    }
                 }
             },
+            enabled = !isLoading,
             colors = ButtonDefaults.buttonColors(containerColor = VhbNavy),
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(52.dp)
+            modifier = Modifier.fillMaxWidth().height(50.dp)
         ) {
-            Text("Xác nhận", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (isLoading) "Đang tạo..." else "Đăng ký", fontWeight = FontWeight.Bold)
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        TextButton(
-            onClick = { secondsLeft = 600; errorMessage = null },
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        ) {
-            Text("Gửi lại mã", color = VhbNavy, fontWeight = FontWeight.SemiBold)
+
+        Spacer(modifier = Modifier.height(12.dp))
+        TextButton(onClick = onBackToLogin) {
+            Text("Quay lại Đăng nhập", color = VhbNavy)
         }
     }
 }
