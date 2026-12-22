@@ -11,9 +11,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class AuthUser(
+    val email: String,
+    val name: String,
+    val role: String, // "ADMIN" hoặc "USER"
+    val isLocked: Boolean = false
+)
+
 object NetworkClient {
-    // THAY LINK RENDER CỦA BẠN VÀO ĐÂY (không có dấu / ở cuối)
-    const val BASE_URL = "https://vhb-live-audio.onrender.com"
+    // THAY LINK RAILWAY CỦA BẠN VÀO ĐÂY (không có dấu / ở cuối)
+    const val BASE_URL = "https://vhb-live-audio-production.up.railway.app"
 
     private val client = OkHttpClient()
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -25,20 +32,91 @@ object NetworkClient {
         val token: String
     )
 
-    suspend fun login(email: String, name: String): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val body = JSONObject().put("email", email).put("name", name).toString().toRequestBody(JSON_TYPE)
-            val req = Request.Builder().url("$BASE_URL/api/auth/login").post(body).build()
-            client.newCall(req).execute().use { res ->
-                val text = res.body?.string() ?: "{}"
-                val json = JSONObject(text)
-                if (!res.isSuccessful) Result.failure(Exception(json.optString("error", "Lỗi đăng nhập")))
-                else Result.success(json.optString("role", "STUDENT"))
+    suspend fun register(email: String, password: String, name: String): Result<AuthUser> =
+        withContext(Dispatchers.IO) {
+            try {
+                val body = JSONObject()
+                    .put("email", email)
+                    .put("password", password)
+                    .put("name", name)
+                    .toString().toRequestBody(JSON_TYPE)
+                val req = Request.Builder().url("$BASE_URL/api/auth/register").post(body).build()
+                client.newCall(req).execute().use { res ->
+                    val json = JSONObject(res.body?.string() ?: "{}")
+                    if (!res.isSuccessful) Result.failure(Exception(json.optString("error", "Lỗi đăng ký")))
+                    else Result.success(
+                        AuthUser(json.getString("email"), json.getString("name"), json.optString("role", "USER"))
+                    )
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
             }
-        } catch (e: Exception) {
-            Result.failure(e)
         }
-    }
+
+    suspend fun login(email: String, password: String): Result<AuthUser> =
+        withContext(Dispatchers.IO) {
+            try {
+                val body = JSONObject()
+                    .put("email", email)
+                    .put("password", password)
+                    .toString().toRequestBody(JSON_TYPE)
+                val req = Request.Builder().url("$BASE_URL/api/auth/login").post(body).build()
+                client.newCall(req).execute().use { res ->
+                    val json = JSONObject(res.body?.string() ?: "{}")
+                    if (!res.isSuccessful) Result.failure(Exception(json.optString("error", "Lỗi đăng nhập")))
+                    else Result.success(
+                        AuthUser(json.getString("email"), json.getString("name"), json.optString("role", "USER"))
+                    )
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun fetchAllUsers(adminEmail: String): Result<List<AuthUser>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/admin/users")
+                    .addHeader("x-admin-email", adminEmail)
+                    .get().build()
+                client.newCall(req).execute().use { res ->
+                    val text = res.body?.string() ?: "[]"
+                    if (!res.isSuccessful) return@withContext Result.failure(Exception("Không có quyền Admin"))
+                    val arr = JSONArray(text)
+                    val list = List(arr.length()) { i ->
+                        val o = arr.getJSONObject(i)
+                        AuthUser(
+                            email = o.getString("email"),
+                            name = o.optString("name", ""),
+                            role = o.optString("role", "USER"),
+                            isLocked = o.optBoolean("is_locked", false)
+                        )
+                    }
+                    Result.success(list)
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun toggleLockUser(adminEmail: String, targetEmail: String, lock: Boolean): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            try {
+                val body = JSONObject()
+                    .put("adminEmail", adminEmail)
+                    .put("targetEmail", targetEmail)
+                    .put("lock", lock)
+                    .toString().toRequestBody(JSON_TYPE)
+                val req = Request.Builder().url("$BASE_URL/api/admin/lock").post(body).build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) Result.failure(Exception("Thao tác thất bại"))
+                    else Result.success(true)
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
     suspend fun fetchRooms(): List<RoomItem> = withContext(Dispatchers.IO) {
         try {
