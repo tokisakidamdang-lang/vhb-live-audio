@@ -1,0 +1,137 @@
+package com.vhb.liveaudio
+
+import io.socket.client.IO
+import io.socket.client.Socket
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+object NetworkClient {
+    // THAY LINK RENDER CỦA BẠN VÀO ĐÂY (không có dấu / ở cuối)
+    const val BASE_URL = "https://vhb-live-audio.onrender.com"
+
+    private val client = OkHttpClient()
+    private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+    private var socket: Socket? = null
+
+    data class JoinResult(
+        val room: RoomItem,
+        val livekitUrl: String,
+        val token: String
+    )
+
+    suspend fun login(email: String, name: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("email", email).put("name", name).toString().toRequestBody(JSON_TYPE)
+            val req = Request.Builder().url("$BASE_URL/api/auth/login").post(body).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string() ?: "{}"
+                val json = JSONObject(text)
+                if (!res.isSuccessful) Result.failure(Exception(json.optString("error", "Lỗi đăng nhập")))
+                else Result.success(json.optString("role", "STUDENT"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchRooms(): List<RoomItem> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url("$BASE_URL/api/rooms").get().build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@withContext emptyList()
+                val arr = JSONArray(res.body?.string() ?: "[]")
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    RoomItem(
+                        id = o.getString("id"),
+                        name = o.getString("name"),
+                        topic = o.optString("topic", "Học tập"),
+                        currentUsers = o.optJSONArray("participants")?.length() ?: 1,
+                        isPrivate = o.optBoolean("isPrivate", false),
+                        inviteCode = o.optString("inviteCode", "")
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun createRoom(name: String, topic: String, hostEmail: String, hostName: String, isPrivate: Boolean): Result<JoinResult> =
+        withContext(Dispatchers.IO) {
+            try {
+                val payload = JSONObject()
+                    .put("name", name)
+                    .put("topic", topic)
+                    .put("hostEmail", hostEmail)
+                    .put("hostName", hostName)
+                    .put("isPrivate", isPrivate)
+                val req = Request.Builder().url("$BASE_URL/api/rooms").post(payload.toString().toRequestBody(JSON_TYPE)).build()
+                client.newCall(req).execute().use { res ->
+                    val json = JSONObject(res.body?.string() ?: "{}")
+                    if (!res.isSuccessful) return@withContext Result.failure(Exception(json.optString("error", "Không tạo được phòng")))
+                    val r = json.getJSONObject("room")
+                    Result.success(
+                        JoinResult(
+                            room = RoomItem(r.getString("id"), r.getString("name"), r.optString("topic"), currentUsers = 1, isPrivate = r.optBoolean("isPrivate")),
+                            livekitUrl = json.getString("livekitUrl"),
+                            token = json.getString("token")
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun joinRoom(roomId: String, email: String, name: String): Result<JoinResult> =
+        withContext(Dispatchers.IO) {
+            try {
+                val payload = JSONObject().put("email", email).put("name", name)
+                val req = Request.Builder().url("$BASE_URL/api/rooms/$roomId/join").post(payload.toString().toRequestBody(JSON_TYPE)).build()
+                client.newCall(req).execute().use { res ->
+                    val json = JSONObject(res.body?.string() ?: "{}")
+                    if (!res.isSuccessful) return@withContext Result.failure(Exception(json.optString("error", "Không vào được phòng")))
+                    val r = json.getJSONObject("room")
+                    Result.success(
+                        JoinResult(
+                            room = RoomItem(r.getString("id"), r.getString("name"), r.optString("topic"), currentUsers = r.optJSONArray("participants")?.length() ?: 1),
+                            livekitUrl = json.getString("livekitUrl"),
+                            token = json.getString("token")
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    fun connectChat(roomId: String, onMessage: (ChatMsg) -> Unit) {
+        disconnectChat()
+        socket = IO.socket(BASE_URL).apply {
+            on(Socket.EVENT_CONNECT) { emit("room:join_ws", roomId) }
+            on("chat:new_message") { args ->
+                val data = args.firstOrNull() as? JSONObject ?: return@on
+                onMessage(ChatMsg(data.optString("sender"), data.optString("text")))
+            }
+            connect()
+        }
+    }
+
+    fun sendChat(roomId: String, sender: String, text: String) {
+        val payload = JSONObject().put("roomId", roomId).put("sender", sender).put("text", text)
+        socket?.emit("chat:send", payload)
+    }
+
+    fun disconnectChat() {
+        socket?.disconnect()
+        socket?.off()
+        socket = null
+    }
+}
