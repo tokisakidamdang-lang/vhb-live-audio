@@ -24,12 +24,15 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        working-directory: android
-        run: gradle assembleDebug
+      - name: Tìm thư mục và Build Debug APK
+        run: |
+          PROJECT_DIR=$(dirname "$(find . -name 'settings.gradle.kts' | head -n 1)")
+          echo "Tim thay thu muc: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          gradle assembleDebug
 
       - name: Lưu file APK để tải về
         uses: actions/upload-artifact@v4
         with:
           name: VHB-Live-Audio-Debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: "**/app-debug.apk"
