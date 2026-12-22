@@ -31,6 +31,10 @@ android {
 }
 
 dependencies {
+    // Kết nối API, Chat thời gian thực & Âm thanh LiveKit
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.socket:socket.io-client:2.1.0")
+    implementation("io.livekit:livekit-android:2.7.0")
     val composeBom = platform("androidx.compose:compose-bom:2024.06.00")
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.13.1")
