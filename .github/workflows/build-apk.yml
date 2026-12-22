@@ -25,7 +25,7 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build Debug APK
-        working-directory: ./android
+        working-directory: android
         run: gradle assembleDebug
 
       - name: Lưu file APK để tải về
