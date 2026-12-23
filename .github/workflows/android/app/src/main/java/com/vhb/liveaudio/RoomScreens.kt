@@ -2,11 +2,11 @@ package com.vhb.liveaudio
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 fun RoomScreen(
     room: RoomItem,
     initialRole: RoomRole,
+    currentUserEmail: String,
     currentUserName: String,
     livekitUrl: String,
     livekitToken: String,
@@ -44,11 +45,10 @@ fun RoomScreen(
     var audioStatus by remember { mutableStateOf("Đang kết nối âm thanh...") }
     var chatInput by remember { mutableStateOf("") }
     val messages = remember { mutableStateListOf<ChatMsg>() }
+    val participants = remember { mutableStateListOf<RoomParticipant>() }
 
-    // Khởi tạo đối tượng phòng LiveKit
     val lkRoom = remember { LiveKit.create(appContext = context.applicationContext) }
 
-    // Xin quyền Micro khi cần bật mic
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -66,19 +66,72 @@ fun RoomScreen(
         }
     }
 
-    // Kết nối LiveKit Audio + Socket.IO Chat khi vào phòng, tự ngắt khi rời phòng
-    LaunchedEffect(room.id, livekitToken) {
-        NetworkClient.connectChat(room.id) { msg ->
-            messages.add(msg)
+    fun leaveCleanly() {
+        scope.launch {
+            NetworkClient.leaveRoom(room.id, currentUserEmail)
+            NetworkClient.disconnectChat()
+            lkRoom.disconnect()
+            onLeave()
         }
+    }
+
+    LaunchedEffect(room.id, livekitToken) {
+        NetworkClient.connectChat(
+            roomId = room.id,
+            onMessage = { msg -> scope.launch { messages.add(msg) } },
+            onParticipants = { list ->
+                scope.launch {
+                    participants.clear()
+                    participants.addAll(list)
+                }
+            },
+            onRoleUpdated = { email, roleStr, newToken ->
+                if (email == currentUserEmail) {
+                    scope.launch {
+                        val isSpeaker = roleStr == "SPEAKER"
+                        myRole = if (isSpeaker) RoomRole.SPEAKER else RoomRole.LISTENER
+                        try {
+                            lkRoom.disconnect()
+                            lkRoom.connect(url = livekitUrl, token = newToken)
+                            if (isSpeaker) {
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) {
+                                    lkRoom.localParticipant.setMicrophoneEnabled(true)
+                                    isMicOn = true
+                                } else {
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                                Toast.makeText(context, "Host đã cấp quyền nói cho bạn!", Toast.LENGTH_SHORT).show()
+                            } else {
+                                lkRoom.localParticipant.setMicrophoneEnabled(false)
+                                isMicOn = false
+                                Toast.makeText(context, "Host đã thu hồi quyền nói", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            audioStatus = "Lỗi đổi quyền: ${e.message}"
+                        }
+                    }
+                }
+            },
+            onRoomClosed = {
+                scope.launch {
+                    Toast.makeText(context, "Host đã đóng phòng", Toast.LENGTH_SHORT).show()
+                    NetworkClient.disconnectChat()
+                    lkRoom.disconnect()
+                    onLeave()
+                }
+            }
+        )
+
         try {
             if (livekitUrl.isNotBlank() && livekitToken.isNotBlank()) {
                 lkRoom.connect(url = livekitUrl, token = livekitToken)
                 audioStatus = "Đã kết nối âm thanh"
                 if (myRole != RoomRole.LISTENER) {
                     val hasMic = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
+                        context, Manifest.permission.RECORD_AUDIO
                     ) == PackageManager.PERMISSION_GRANTED
                     if (hasMic) {
                         lkRoom.localParticipant.setMicrophoneEnabled(true)
@@ -88,7 +141,7 @@ fun RoomScreen(
                     }
                 }
             } else {
-                audioStatus = "Chế độ offline (chưa có token)"
+                audioStatus = "Chế độ offline"
             }
         } catch (e: Exception) {
             audioStatus = "Lỗi âm thanh: ${e.message}"
@@ -113,54 +166,69 @@ fun RoomScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(room.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "${room.topic} · Vai trò: ${myRole.label} · $audioStatus",
+                    "${room.topic} · ${myRole.label} · $audioStatus",
                     color = if (audioStatus.contains("Đã kết nối")) VhbGreen else Color.Gray,
                     fontSize = 12.sp
                 )
             }
-            OutlinedButton(
-                onClick = {
-                    NetworkClient.disconnectChat()
-                    lkRoom.disconnect()
-                    onLeave()
-                },
-                shape = RoundedCornerShape(12.dp)
-            ) {
+            OutlinedButton(onClick = { leaveCleanly() }, shape = RoundedCornerShape(12.dp)) {
                 Text("Rời", color = VhbNavy, fontWeight = FontWeight.Bold)
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+        Text("Thành viên trong phòng (${participants.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = VhbNavy)
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Hiển thị trạng thái bản thân
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .border(
-                        width = if (isMicOn) 3.dp else 0.dp,
-                        color = if (isMicOn) VhbGreen else Color.Transparent,
-                        shape = CircleShape
-                    )
-                    .padding(4.dp)
-                    .clip(CircleShape)
-                    .background(VhbNavy),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(currentUserName.first().uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text("$currentUserName (Bạn)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(
-                    if (isMicOn) "Mic đang bật (đang phát tiếng)" else "Mic đang tắt",
-                    fontSize = 13.sp,
-                    color = if (isMicOn) VhbGreen else Color.Gray
-                )
+        // Danh sách thành viên + nút duyệt mic cho Host
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(participants) { p ->
+                val isMe = p.email == currentUserEmail
+                val canSpeak = p.role != "LISTENER"
+                Surface(color = Color.White, shape = RoundedCornerShape(14.dp)) {
+                    Column(
+                        modifier = Modifier.padding(10.dp).widthIn(min = 90.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .border(if (canSpeak) 2.dp else 0.dp, if (canSpeak) VhbGreen else Color.Transparent, CircleShape)
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(if (p.role == "HOST") VhbNavy else Color.DarkGray),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(p.name.firstOrNull()?.uppercase() ?: "U", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(if (isMe) "${p.name} (Bạn)" else p.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(p.role, fontSize = 10.sp, color = if (canSpeak) VhbGreen else Color.Gray)
+
+                        if (myRole == RoomRole.HOST && !isMe) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val nextRole = if (p.role == "SPEAKER") "LISTENER" else "SPEAKER"
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        NetworkClient.setParticipantRole(room.id, currentUserEmail, p.email, nextRole)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (p.role == "SPEAKER") Color.Red else VhbGreen
+                                ),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Text(if (p.role == "SPEAKER") "Thu mic" else "Cấp mic", fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Text("Chat thời gian thực · tối đa 300 ký tự", color = Color.Gray, fontSize = 12.sp)
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -203,7 +271,6 @@ fun RoomScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Thanh điều khiển Mic thật
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (myRole != RoomRole.LISTENER) {
                 Button(
@@ -211,8 +278,7 @@ fun RoomScreen(
                         val targetState = !isMicOn
                         if (targetState) {
                             val hasMic = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
+                                context, Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
                             if (!hasMic) {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
