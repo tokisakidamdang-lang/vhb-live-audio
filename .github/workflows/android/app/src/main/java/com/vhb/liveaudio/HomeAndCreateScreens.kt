@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 fun MainHomeScreen(
     userName: String,
     userEmail: String,
+    userFaculty: String,
     rooms: List<RoomItem>,
     onJoinRoom: (RoomItem, RoomRole) -> Unit,
     onCreateRoomClick: () -> Unit,
@@ -60,6 +61,7 @@ fun MainHomeScreen(
             when (selectedTab) {
                 0 -> HomeTabContent(
                     userName = userName,
+                    userFaculty = userFaculty,
                     rooms = rooms,
                     onJoinRoom = { onJoinRoom(it, RoomRole.LISTENER) },
                     onCreateRoomClick = onCreateRoomClick,
@@ -69,6 +71,7 @@ fun MainHomeScreen(
                 2 -> ProfileScreen(
                     userName = userName,
                     userEmail = userEmail,
+                    userFaculty = userFaculty,
                     onLogout = onLogout
                 )
             }
@@ -109,6 +112,7 @@ fun MainHomeScreen(
 @Composable
 private fun HomeTabContent(
     userName: String,
+    userFaculty: String,
     rooms: List<RoomItem>,
     onJoinRoom: (RoomItem) -> Unit,
     onCreateRoomClick: () -> Unit,
@@ -140,7 +144,7 @@ private fun HomeTabContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Xin chào, $userName", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                    Text("Xin chào, $userName · $userFaculty", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Phòng đang mở", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 }
@@ -246,6 +250,7 @@ private fun FriendsTabContent() {
 fun ProfileScreen(
     userName: String,
     userEmail: String,
+    userFaculty: String,
     onLogout: () -> Unit
 ) {
     val avatarInitial = userName.trim().firstOrNull()?.uppercase() ?: "U"
@@ -257,7 +262,7 @@ fun ProfileScreen(
         ) { Text(avatarInitial, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold) }
         Spacer(modifier = Modifier.height(12.dp))
         Text(userName, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(userEmail, color = Color.Gray, fontSize = 14.sp)
+        Text("$userFaculty · $userEmail", color = Color.Gray, fontSize = 14.sp)
         Spacer(modifier = Modifier.weight(1f))
         OutlinedButton(
             onClick = onLogout,
