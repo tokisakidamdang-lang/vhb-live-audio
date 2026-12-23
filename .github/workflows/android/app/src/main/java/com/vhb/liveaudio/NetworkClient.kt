@@ -244,4 +244,40 @@ object NetworkClient {
         onMessage: (ChatMsg) -> Unit,
         onParticipants: (List<RoomParticipant>) -> Unit = {},
         onRoleUpdated: (email: String, role: String, token: String) -> Unit = { _, _, _ -> },
-        on
+        onRoomClosed: () -> Unit = {}
+    ) {
+        disconnectChat()
+        socket = IO.socket(BASE_URL).apply {
+            on(Socket.EVENT_CONNECT) { emit("room:join_ws", roomId) }
+            on("chat:new_message") { args ->
+                val data = args.firstOrNull() as? JSONObject ?: return@on
+                onMessage(ChatMsg(data.optString("sender"), data.optString("text")))
+            }
+            on("room:participants") { args ->
+                val arr = args.firstOrNull() as? JSONArray ?: return@on
+                val list = List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    RoomParticipant(o.getString("email"), o.optString("name", ""), o.optString("role", "LISTENER"))
+                }
+                onParticipants(list)
+            }
+            on("room:role_updated") { args ->
+                val data = args.firstOrNull() as? JSONObject ?: return@on
+                onRoleUpdated(data.optString("email"), data.optString("role"), data.optString("token"))
+            }
+            on("room:closed") { onRoomClosed() }
+            connect()
+        }
+    }
+
+    fun sendChat(roomId: String, sender: String, text: String) {
+        val payload = JSONObject().put("roomId", roomId).put("sender", sender).put("text", text)
+        socket?.emit("chat:send", payload)
+    }
+
+    fun disconnectChat() {
+        socket?.disconnect()
+        socket?.off()
+        socket = null
+    }
+}
