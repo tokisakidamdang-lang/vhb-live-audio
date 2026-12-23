@@ -151,6 +151,7 @@ fun VhbLiveAudioApp() {
             RoomScreen(
                 room = room,
                 initialRole = currentRole,
+                currentUserEmail = currentUser?.email ?: "",
                 currentUserName = currentUser?.name ?: "User",
                 livekitUrl = currentLkUrl,
                 livekitToken = currentLkToken,
