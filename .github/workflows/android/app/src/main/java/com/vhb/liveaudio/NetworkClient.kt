@@ -16,6 +16,11 @@ data class AuthUser(
     val name: String,
     val role: String, // "ADMIN" hoặc "USER"
     val isLocked: Boolean = false
+    data class RoomParticipant(
+    val email: String,
+    val name: String,
+    val role: String // "HOST", "SPEAKER", "LISTENER"
+)
 )
 
 object NetworkClient {
