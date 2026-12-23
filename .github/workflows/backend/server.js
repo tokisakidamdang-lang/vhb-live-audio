@@ -15,7 +15,14 @@ const io = new Server(server, { cors: { origin: '*' } });
 const users = new Map([
   [
     'admin@gmail.com',
-    { email: 'admin@gmail.com', password: 'admin123', name: 'Quản trị viên', faculty: 'Ban Quản trị', role: 'ADMIN', is_locked: false }
+    {
+      email: 'admin@gmail.com',
+      password: 'admin123',
+      name: 'Quản trị viên',
+      faculty: 'Ban Quản trị',
+      role: 'ADMIN',
+      is_locked: false
+    }
   ]
 ]);
 const rooms = new Map();
@@ -30,9 +37,9 @@ async function createLiveKitToken(roomId, identity, name, canPublish) {
   return await at.toJwt();
 }
 
-// 1. Đăng ký tài khoản mới
+// 1. Đăng ký tài khoản mới (có lưu Khoa)
 app.post('/api/auth/register', (req, res) => {
-  const { email, password, name } = req.body;
+  const { email, password, name, faculty } = req.body;
   if (!email || !password) return res.status(400).json({ error: 'Thiếu email hoặc mật khẩu' });
   const key = email.trim().toLowerCase();
   if (users.has(key)) return res.status(409).json({ error: 'Email này đã được đăng ký' });
@@ -41,11 +48,12 @@ app.post('/api/auth/register', (req, res) => {
     email: key,
     password,
     name: (name && name.trim()) || key.split('@')[0],
+    faculty: (faculty && faculty.trim()) || 'Sinh viên VHB',
     role: 'USER',
     is_locked: false
   };
   users.set(key, user);
-  res.status(201).json({ email: user.email, name: user.name, role: user.role });
+  res.status(201).json({ email: user.email, name: user.name, faculty: user.faculty, role: user.role });
 });
 
 // 2. Đăng nhập
@@ -59,7 +67,12 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(401).json({ error: 'Sai email hoặc mật khẩu' });
   }
   if (user.is_locked) return res.status(403).json({ error: 'Tài khoản đã bị Admin khóa' });
-  res.json({ email: user.email, name: user.name, role: user.role });
+  res.json({
+    email: user.email,
+    name: user.name,
+    faculty: user.faculty || 'Sinh viên VHB',
+    role: user.role
+  });
 });
 
 // 3. Admin lấy danh sách toàn bộ user
@@ -68,9 +81,10 @@ app.get('/api/admin/users', (req, res) => {
   if (users.get(adminEmail)?.role !== 'ADMIN') {
     return res.status(403).json({ error: 'Không có quyền Admin' });
   }
-  const list = Array.from(users.values()).map(({ email, name, role, is_locked }) => ({
+  const list = Array.from(users.values()).map(({ email, name, faculty, role, is_locked }) => ({
     email,
     name,
+    faculty: faculty || 'Sinh viên VHB',
     role,
     is_locked
   }));
