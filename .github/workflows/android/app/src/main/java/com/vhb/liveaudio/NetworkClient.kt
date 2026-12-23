@@ -14,18 +14,18 @@ import org.json.JSONObject
 data class AuthUser(
     val email: String,
     val name: String,
-    val role: String, // "ADMIN" hoặc "USER"
+    val faculty: String = "Sinh viên VHB",
+    val role: String = "USER",
     val isLocked: Boolean = false
 )
 
 data class RoomParticipant(
     val email: String,
     val name: String,
-    val role: String // "HOST", "SPEAKER", "LISTENER"
+    val role: String
 )
 
 object NetworkClient {
-    // THAY LINK RAILWAY CỦA BẠN VÀO ĐÂY (không có dấu / ở cuối)
     const val BASE_URL = "https://vhb-live-audio-production.up.railway.app"
 
     private val client = OkHttpClient()
@@ -38,20 +38,26 @@ object NetworkClient {
         val token: String
     )
 
-    suspend fun register(email: String, password: String, name: String): Result<AuthUser> =
+    suspend fun register(email: String, password: String, name: String, faculty: String): Result<AuthUser> =
         withContext(Dispatchers.IO) {
             try {
                 val body = JSONObject()
                     .put("email", email)
                     .put("password", password)
                     .put("name", name)
+                    .put("faculty", faculty)
                     .toString().toRequestBody(JSON_TYPE)
                 val req = Request.Builder().url("$BASE_URL/api/auth/register").post(body).build()
                 client.newCall(req).execute().use { res ->
                     val json = JSONObject(res.body?.string() ?: "{}")
                     if (!res.isSuccessful) Result.failure(Exception(json.optString("error", "Lỗi đăng ký")))
                     else Result.success(
-                        AuthUser(json.getString("email"), json.getString("name"), json.optString("role", "USER"))
+                        AuthUser(
+                            email = json.getString("email"),
+                            name = json.getString("name"),
+                            faculty = json.optString("faculty", "Sinh viên VHB"),
+                            role = json.optString("role", "USER")
+                        )
                     )
                 }
             } catch (e: Exception) {
@@ -71,7 +77,12 @@ object NetworkClient {
                     val json = JSONObject(res.body?.string() ?: "{}")
                     if (!res.isSuccessful) Result.failure(Exception(json.optString("error", "Lỗi đăng nhập")))
                     else Result.success(
-                        AuthUser(json.getString("email"), json.getString("name"), json.optString("role", "USER"))
+                        AuthUser(
+                            email = json.getString("email"),
+                            name = json.getString("name"),
+                            faculty = json.optString("faculty", "Sinh viên VHB"),
+                            role = json.optString("role", "USER")
+                        )
                     )
                 }
             } catch (e: Exception) {
@@ -95,6 +106,7 @@ object NetworkClient {
                         AuthUser(
                             email = o.getString("email"),
                             name = o.optString("name", ""),
+                            faculty = o.optString("faculty", "Sinh viên VHB"),
                             role = o.optString("role", "USER"),
                             isLocked = o.optBoolean("is_locked", false)
                         )
@@ -232,40 +244,4 @@ object NetworkClient {
         onMessage: (ChatMsg) -> Unit,
         onParticipants: (List<RoomParticipant>) -> Unit = {},
         onRoleUpdated: (email: String, role: String, token: String) -> Unit = { _, _, _ -> },
-        onRoomClosed: () -> Unit = {}
-    ) {
-        disconnectChat()
-        socket = IO.socket(BASE_URL).apply {
-            on(Socket.EVENT_CONNECT) { emit("room:join_ws", roomId) }
-            on("chat:new_message") { args ->
-                val data = args.firstOrNull() as? JSONObject ?: return@on
-                onMessage(ChatMsg(data.optString("sender"), data.optString("text")))
-            }
-            on("room:participants") { args ->
-                val arr = args.firstOrNull() as? JSONArray ?: return@on
-                val list = List(arr.length()) { i ->
-                    val o = arr.getJSONObject(i)
-                    RoomParticipant(o.getString("email"), o.optString("name", ""), o.optString("role", "LISTENER"))
-                }
-                onParticipants(list)
-            }
-            on("room:role_updated") { args ->
-                val data = args.firstOrNull() as? JSONObject ?: return@on
-                onRoleUpdated(data.optString("email"), data.optString("role"), data.optString("token"))
-            }
-            on("room:closed") { onRoomClosed() }
-            connect()
-        }
-    }
-
-    fun sendChat(roomId: String, sender: String, text: String) {
-        val payload = JSONObject().put("roomId", roomId).put("sender", sender).put("text", text)
-        socket?.emit("chat:send", payload)
-    }
-
-    fun disconnectChat() {
-        socket?.disconnect()
-        socket?.off()
-        socket = null
-    }
-}
+        on
