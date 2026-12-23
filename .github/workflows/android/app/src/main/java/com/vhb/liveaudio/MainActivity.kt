@@ -91,6 +91,8 @@ fun VhbLiveAudioApp() {
                 }
                 Box(modifier = Modifier.weight(1f)) {
                     MainHomeScreen(
+                        userName = user?.name ?: "Người dùng",
+                        userEmail = user?.email ?: "",
                         rooms = rooms,
                         onJoinRoom = { room, _ ->
                             if (user == null) return@MainHomeScreen
