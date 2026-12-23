@@ -93,6 +93,7 @@ fun VhbLiveAudioApp() {
                     MainHomeScreen(
                         userName = user?.name ?: "Người dùng",
                         userEmail = user?.email ?: "",
+                        userFaculty = user?.faculty ?: "Sinh viên VHB",
                         rooms = rooms,
                         onJoinRoom = { room, _ ->
                             if (user == null) return@MainHomeScreen
