@@ -11,52 +11,92 @@ app.use(express.json());
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
-// Dữ liệu tạm trên RAM (chạy thử nhiều máy ngay)
+// Dữ liệu lưu trên RAM (có sẵn tài khoản Admin mặc định)
 const users = new Map([
-  ['admin@vhb.edu.vn', { email: 'admin@vhb.edu.vn', name: 'Quản trị viên', role: 'ADMIN', locked: false }]
+  [
+    'admin@gmail.com',
+    { email: 'admin@gmail.com', password: 'admin123', name: 'Quản trị viên', role: 'ADMIN', is_locked: false }
+  ]
 ]);
-const rooms = new Map(); // roomId -> { id, name, topic, hostEmail, isPrivate, inviteCode, participants: [] }
+const rooms = new Map();
 
 async function createLiveKitToken(roomId, identity, name, canPublish) {
   const at = new AccessToken(
-    process.env.LIVEKIT_API_KEY,
-    process.env.LIVEKIT_API_SECRET,
+    process.env.LIVEKIT_API_KEY || 'devkey',
+    process.env.LIVEKIT_API_SECRET || 'secret',
     { identity, name }
   );
   at.addGrant({ roomJoin: true, room: roomId, canPublish, canSubscribe: true });
   return await at.toJwt();
 }
 
-// 1. Đăng nhập / tự tạo user nếu chưa có
+// 1. Đăng ký tài khoản mới
+app.post('/api/auth/register', (req, res) => {
+  const { email, password, name } = req.body;
+  if (!email || !password) return res.status(400).json({ error: 'Thiếu email hoặc mật khẩu' });
+  const key = email.trim().toLowerCase();
+  if (users.has(key)) return res.status(409).json({ error: 'Email này đã được đăng ký' });
+
+  const user = {
+    email: key,
+    password,
+    name: (name && name.trim()) || key.split('@')[0],
+    role: 'USER',
+    is_locked: false
+  };
+  users.set(key, user);
+  res.status(201).json({ email: user.email, name: user.name, role: user.role });
+});
+
+// 2. Đăng nhập
 app.post('/api/auth/login', (req, res) => {
-  const { email, name } = req.body;
+  const { email, password } = req.body;
   if (!email) return res.status(400).json({ error: 'Thiếu email' });
-  let user = users.get(email);
-  if (!user) {
-    user = { email, name: name || email.split('@')[0], role: 'STUDENT', locked: false };
-    users.set(email, user);
+  const key = email.trim().toLowerCase();
+  const user = users.get(key);
+
+  if (!user || (password && user.password !== password)) {
+    return res.status(401).json({ error: 'Sai email hoặc mật khẩu' });
   }
-  if (user.locked) return res.status(403).json({ error: 'Tài khoản đã bị Admin khóa' });
-  res.json(user);
+  if (user.is_locked) return res.status(403).json({ error: 'Tài khoản đã bị Admin khóa' });
+  res.json({ email: user.email, name: user.name, role: user.role });
 });
 
-// 2. Admin khóa tài khoản
+// 3. Admin lấy danh sách toàn bộ user
+app.get('/api/admin/users', (req, res) => {
+  const adminEmail = (req.headers['x-admin-email'] || '').toLowerCase();
+  if (users.get(adminEmail)?.role !== 'ADMIN') {
+    return res.status(403).json({ error: 'Không có quyền Admin' });
+  }
+  const list = Array.from(users.values()).map(({ email, name, role, is_locked }) => ({
+    email,
+    name,
+    role,
+    is_locked
+  }));
+  res.json(list);
+});
+
+// 4. Admin khóa / mở khóa tài khoản
 app.post('/api/admin/lock', (req, res) => {
-  const { adminEmail, targetEmail } = req.body;
-  if (users.get(adminEmail)?.role !== 'ADMIN') return res.status(403).json({ error: 'Không có quyền Admin' });
-  const target = users.get(targetEmail);
+  const { adminEmail, targetEmail, lock } = req.body;
+  if (users.get((adminEmail || '').toLowerCase())?.role !== 'ADMIN') {
+    return res.status(403).json({ error: 'Không có quyền Admin' });
+  }
+  const target = users.get((targetEmail || '').toLowerCase());
   if (!target) return res.status(404).json({ error: 'Không tìm thấy user' });
-  target.locked = true;
-  io.emit('user:locked', { email: targetEmail });
-  res.json({ ok: true, message: `Đã khóa ${targetEmail}` });
+
+  target.is_locked = lock !== undefined ? !!lock : true;
+  if (target.is_locked) io.emit('user:locked', { email: target.email });
+  res.json({ ok: true, is_locked: target.is_locked });
 });
 
-// 3. Lấy danh sách phòng đang mở
+// 5. Lấy danh sách phòng đang mở
 app.get('/api/rooms', (req, res) => {
   res.json(Array.from(rooms.values()));
 });
 
-// 4. Tạo phòng mới (Host -> canPublish = true)
+// 6. Tạo phòng mới (Host -> canPublish = true)
 app.post('/api/rooms', async (req, res) => {
   const { name, topic, hostEmail, hostName, isPrivate } = req.body;
   const id = 'room_' + Date.now();
@@ -73,10 +113,10 @@ app.post('/api/rooms', async (req, res) => {
 
   const token = await createLiveKitToken(id, hostEmail, hostName, true);
   io.emit('rooms:updated', Array.from(rooms.values()));
-  res.status(201).json({ room, livekitUrl: process.env.LIVEKIT_URL, token });
+  res.status(201).json({ room, livekitUrl: process.env.LIVEKIT_URL || '', token });
 });
 
-// 5. Vào phòng (Listener -> canPublish = false)
+// 7. Vào phòng (Listener -> canPublish = false)
 app.post('/api/rooms/:id/join', async (req, res) => {
   const room = rooms.get(req.params.id);
   if (!room) return res.status(404).json({ error: 'Phòng không tồn tại' });
@@ -92,10 +132,10 @@ app.post('/api/rooms/:id/join', async (req, res) => {
   const token = await createLiveKitToken(room.id, email, name, canPublish);
   io.to(room.id).emit('room:participants', room.participants);
   io.emit('rooms:updated', Array.from(rooms.values()));
-  res.json({ room, livekitUrl: process.env.LIVEKIT_URL, token });
+  res.json({ room, livekitUrl: process.env.LIVEKIT_URL || '', token });
 });
 
-// Rời phòng (tự xóa phòng nếu Host thoát hoặc phòng trống)
+// 8. Rời phòng (tự xóa phòng nếu Host thoát hoặc phòng trống)
 app.post('/api/rooms/:id/leave', (req, res) => {
   const room = rooms.get(req.params.id);
   if (!room) return res.json({ ok: true });
@@ -113,12 +153,12 @@ app.post('/api/rooms/:id/leave', (req, res) => {
   res.json({ ok: true });
 });
 
-// Host duyệt quyền nói (SPEAKER) hoặc thu hồi mic (LISTENER)
+// 9. Host duyệt quyền nói (SPEAKER) hoặc thu hồi mic (LISTENER)
 app.post('/api/rooms/:id/role', async (req, res) => {
   const room = rooms.get(req.params.id);
   if (!room) return res.status(404).json({ error: 'Phòng không tồn tại' });
 
-  const { hostEmail, targetEmail, role } = req.body; // role: 'SPEAKER' hoặc 'LISTENER'
+  const { hostEmail, targetEmail, role } = req.body;
   if (room.hostEmail !== hostEmail) return res.status(403).json({ error: 'Chỉ Host mới có quyền duyệt mic' });
 
   const target = room.participants.find(p => p.email === targetEmail);
@@ -142,15 +182,6 @@ io.on('connection', (socket) => {
     if (text && text.length <= 300) {
       io.to(roomId).emit('chat:new_message', { sender, text, time: Date.now() });
     }
-  });
-});
-
-const PORT = process.env.PORT || 3000;
-initDB()
-  .then(() => server.listen(PORT, () => console.log(`Server chạy tại cổng ${PORT}`)))
-  .catch((err) => {
-    console.error('Lỗi khởi tạo DB:', err);
-    process.exit(1);
   });
 });
 
