@@ -26,7 +26,7 @@ data class RoomParticipant(
 
 object NetworkClient {
     // THAY LINK RAILWAY CỦA BẠN VÀO ĐÂY (không có dấu / ở cuối)
-    const val BASE_URL = "https://vhb-live-audio-production.up.railway.app"
+    const val BASE_URL = "vhb-live-audio-production.up.railway.app"
 
     private val client = OkHttpClient()
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
