@@ -83,22 +83,74 @@ app.post('/api/rooms/:id/join', async (req, res) => {
   if (room.participants.length >= 50) return res.status(409).json({ error: 'Phòng đã đầy 50/50' });
 
   const { email, name } = req.body;
-  if (!room.participants.find(p => p.email === email)) {
-    room.participants.push({ email, name, role: 'LISTENER' });
+  let participant = room.participants.find(p => p.email === email);
+  if (!participant) {
+    participant = { email, name, role: 'LISTENER' };
+    room.participants.push(participant);
   }
-  const token = await createLiveKitToken(room.id, email, name, false);
+  const canPublish = participant.role !== 'LISTENER';
+  const token = await createLiveKitToken(room.id, email, name, canPublish);
   io.to(room.id).emit('room:participants', room.participants);
   io.emit('rooms:updated', Array.from(rooms.values()));
   res.json({ room, livekitUrl: process.env.LIVEKIT_URL, token });
 });
 
-// 6. Socket.IO cho Chat thời gian thực
+// Rời phòng (tự xóa phòng nếu Host thoát hoặc phòng trống)
+app.post('/api/rooms/:id/leave', (req, res) => {
+  const room = rooms.get(req.params.id);
+  if (!room) return res.json({ ok: true });
+
+  const { email } = req.body;
+  room.participants = room.participants.filter(p => p.email !== email);
+
+  if (room.participants.length === 0 || room.hostEmail === email) {
+    rooms.delete(room.id);
+    io.to(room.id).emit('room:closed');
+  } else {
+    io.to(room.id).emit('room:participants', room.participants);
+  }
+  io.emit('rooms:updated', Array.from(rooms.values()));
+  res.json({ ok: true });
+});
+
+// Host duyệt quyền nói (SPEAKER) hoặc thu hồi mic (LISTENER)
+app.post('/api/rooms/:id/role', async (req, res) => {
+  const room = rooms.get(req.params.id);
+  if (!room) return res.status(404).json({ error: 'Phòng không tồn tại' });
+
+  const { hostEmail, targetEmail, role } = req.body; // role: 'SPEAKER' hoặc 'LISTENER'
+  if (room.hostEmail !== hostEmail) return res.status(403).json({ error: 'Chỉ Host mới có quyền duyệt mic' });
+
+  const target = room.participants.find(p => p.email === targetEmail);
+  if (!target) return res.status(404).json({ error: 'Không tìm thấy người này trong phòng' });
+
+  target.role = role === 'SPEAKER' ? 'SPEAKER' : 'LISTENER';
+  const newToken = await createLiveKitToken(room.id, target.email, target.name, target.role === 'SPEAKER');
+
+  io.to(room.id).emit('room:participants', room.participants);
+  io.to(room.id).emit('room:role_updated', { email: target.email, role: target.role, token: newToken });
+  res.json({ ok: true, participant: target });
+});
+
 io.on('connection', (socket) => {
-  socket.on('room:join_ws', (roomId) => socket.join(roomId));
+  socket.on('room:join_ws', (roomId) => {
+    socket.join(roomId);
+    const room = rooms.get(roomId);
+    if (room) socket.emit('room:participants', room.participants);
+  });
   socket.on('chat:send', ({ roomId, sender, text }) => {
     if (text && text.length <= 300) {
       io.to(roomId).emit('chat:new_message', { sender, text, time: Date.now() });
     }
+  });
+});
+
+const PORT = process.env.PORT || 3000;
+initDB()
+  .then(() => server.listen(PORT, () => console.log(`Server chạy tại cổng ${PORT}`)))
+  .catch((err) => {
+    console.error('Lỗi khởi tạo DB:', err);
+    process.exit(1);
   });
 });
 
