@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun MainHomeScreen(
+    userName: String,
+    userEmail: String,
     rooms: List<RoomItem>,
     onJoinRoom: (RoomItem, RoomRole) -> Unit,
     onCreateRoomClick: () -> Unit,
@@ -57,13 +59,18 @@ fun MainHomeScreen(
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
             when (selectedTab) {
                 0 -> HomeTabContent(
+                    userName = userName,
                     rooms = rooms,
                     onJoinRoom = { onJoinRoom(it, RoomRole.LISTENER) },
                     onCreateRoomClick = onCreateRoomClick,
                     onOpenCodeDialog = { showCodeDialog = true }
                 )
                 1 -> FriendsTabContent()
-                2 -> ProfileScreen(onLogout = onLogout)
+                2 -> ProfileScreen(
+                    userName = userName,
+                    userEmail = userEmail,
+                    onLogout = onLogout
+                )
             }
         }
     }
@@ -101,6 +108,7 @@ fun MainHomeScreen(
 
 @Composable
 private fun HomeTabContent(
+    userName: String,
     rooms: List<RoomItem>,
     onJoinRoom: (RoomItem) -> Unit,
     onCreateRoomClick: () -> Unit,
@@ -109,6 +117,7 @@ private fun HomeTabContent(
     val topics = listOf("Tất cả", "Học tập", "Âm nhạc", "Tâm sự", "Game")
     var selectedTopic by remember { mutableStateOf("Tất cả") }
     var searchQuery by remember { mutableStateOf("") }
+    val avatarInitial = userName.trim().firstOrNull()?.uppercase() ?: "U"
 
     val filteredRooms = rooms.filter {
         (selectedTopic == "Tất cả" || it.topic == selectedTopic) &&
@@ -131,14 +140,14 @@ private fun HomeTabContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Xin chào, Linh · Khoa Kinh tế", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                    Text("Xin chào, $userName", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Phòng đang mở", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 }
                 Box(
                     modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFC2185B)),
                     contentAlignment = Alignment.Center
-                ) { Text("L", color = Color.White, fontWeight = FontWeight.Bold) }
+                ) { Text(avatarInitial, color = Color.White, fontWeight = FontWeight.Bold) }
             }
         }
 
@@ -234,16 +243,21 @@ private fun FriendsTabContent() {
 }
 
 @Composable
-fun ProfileScreen(onLogout: () -> Unit) {
+fun ProfileScreen(
+    userName: String,
+    userEmail: String,
+    onLogout: () -> Unit
+) {
+    val avatarInitial = userName.trim().firstOrNull()?.uppercase() ?: "U"
     Column(modifier = Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(modifier = Modifier.height(24.dp))
         Box(
             modifier = Modifier.size(80.dp).clip(CircleShape).background(Color(0xFFC2185B)),
             contentAlignment = Alignment.Center
-        ) { Text("L", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold) }
+        ) { Text(avatarInitial, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold) }
         Spacer(modifier = Modifier.height(12.dp))
-        Text("Linh Nguyễn", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text("Khoa Kinh tế · linh@vhb.edu.vn", color = Color.Gray, fontSize = 14.sp)
+        Text(userName, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(userEmail, color = Color.Gray, fontSize = 14.sp)
         Spacer(modifier = Modifier.weight(1f))
         OutlinedButton(
             onClick = onLogout,
