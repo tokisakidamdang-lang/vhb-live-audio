@@ -16,15 +16,16 @@ data class AuthUser(
     val name: String,
     val role: String, // "ADMIN" hoặc "USER"
     val isLocked: Boolean = false
-    data class RoomParticipant(
+)
+
+data class RoomParticipant(
     val email: String,
     val name: String,
     val role: String // "HOST", "SPEAKER", "LISTENER"
 )
-)
 
 object NetworkClient {
-    
+    // THAY LINK RAILWAY CỦA BẠN VÀO ĐÂY (không có dấu / ở cuối)
     const val BASE_URL = "https://vhb-live-audio-production.up.railway.app"
 
     private val client = OkHttpClient()
@@ -195,7 +196,44 @@ object NetworkClient {
             }
         }
 
-    fun connectChat(roomId: String, onMessage: (ChatMsg) -> Unit) {
+    suspend fun leaveRoom(roomId: String, email: String) = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("email", email)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/rooms/$roomId/leave")
+                .post(payload.toString().toRequestBody(JSON_TYPE))
+                .build()
+            client.newCall(req).execute().close()
+        } catch (_: Exception) {}
+    }
+
+    suspend fun setParticipantRole(roomId: String, hostEmail: String, targetEmail: String, role: String): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            try {
+                val payload = JSONObject()
+                    .put("hostEmail", hostEmail)
+                    .put("targetEmail", targetEmail)
+                    .put("role", role)
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/rooms/$roomId/role")
+                    .post(payload.toString().toRequestBody(JSON_TYPE))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) Result.failure(Exception("Không đổi được quyền"))
+                    else Result.success(true)
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    fun connectChat(
+        roomId: String,
+        onMessage: (ChatMsg) -> Unit,
+        onParticipants: (List<RoomParticipant>) -> Unit = {},
+        onRoleUpdated: (email: String, role: String, token: String) -> Unit = { _, _, _ -> },
+        onRoomClosed: () -> Unit = {}
+    ) {
         disconnectChat()
         socket = IO.socket(BASE_URL).apply {
             on(Socket.EVENT_CONNECT) { emit("room:join_ws", roomId) }
@@ -203,6 +241,19 @@ object NetworkClient {
                 val data = args.firstOrNull() as? JSONObject ?: return@on
                 onMessage(ChatMsg(data.optString("sender"), data.optString("text")))
             }
+            on("room:participants") { args ->
+                val arr = args.firstOrNull() as? JSONArray ?: return@on
+                val list = List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    RoomParticipant(o.getString("email"), o.optString("name", ""), o.optString("role", "LISTENER"))
+                }
+                onParticipants(list)
+            }
+            on("room:role_updated") { args ->
+                val data = args.firstOrNull() as? JSONObject ?: return@on
+                onRoleUpdated(data.optString("email"), data.optString("role"), data.optString("token"))
+            }
+            on("room:closed") { onRoomClosed() }
             connect()
         }
     }
