@@ -15,7 +15,7 @@ const io = new Server(server, { cors: { origin: '*' } });
 const users = new Map([
   [
     'admin@gmail.com',
-    { email: 'admin@gmail.com', password: 'admin123', name: 'Quản trị viên', role: 'ADMIN', is_locked: false }
+    { email: 'admin@gmail.com', password: 'admin123', name: 'Quản trị viên', faculty: 'Ban Quản trị', role: 'ADMIN', is_locked: false }
   ]
 ]);
 const rooms = new Map();
