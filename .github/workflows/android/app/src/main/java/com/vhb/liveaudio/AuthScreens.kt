@@ -96,6 +96,7 @@ fun RegisterScreen(
 ) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
+    var faculty by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf("") }
@@ -113,6 +114,16 @@ fun RegisterScreen(
             value = name,
             onValueChange = { name = it; errorMessage = "" },
             label = { Text("Tên hiển thị") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = faculty,
+            onValueChange = { faculty = it; errorMessage = "" },
+            label = { Text("Khoa (VD: Công nghệ thông tin, Kinh tế...)") },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
@@ -149,12 +160,13 @@ fun RegisterScreen(
             onClick = {
                 when {
                     name.isBlank() -> errorMessage = "Vui lòng nhập tên hiển thị"
+                    faculty.isBlank() -> errorMessage = "Vui lòng nhập tên Khoa"
                     !email.contains("@") || !email.contains(".") -> errorMessage = "Email không hợp lệ"
                     password.length < 6 -> errorMessage = "Mật khẩu phải từ 6 ký tự trở lên"
                     else -> {
                         isLoading = true
                         scope.launch {
-                            val res = NetworkClient.register(email.trim(), password, name.trim())
+                            val res = NetworkClient.register(email.trim(), password, name.trim(), faculty.trim())
                             isLoading = false
                             res.onSuccess { onRegisterSuccess(it) }
                                 .onFailure { errorMessage = it.message ?: "Đăng ký thất bại" }
