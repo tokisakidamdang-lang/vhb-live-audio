@@ -1,5 +1,6 @@
 package com.vhb.liveaudio
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,9 +15,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 @Composable
 fun MainHomeScreen(
@@ -24,13 +27,19 @@ fun MainHomeScreen(
     userEmail: String,
     userFaculty: String,
     rooms: List<RoomItem>,
+    roomsError: String? = null,
+    onRefreshRooms: () -> Unit = {},
     onJoinRoom: (RoomItem, RoomRole) -> Unit,
+    onJoinByCode: (String, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit,
+    onProfileUpdated: (AuthUser) -> Unit,
     onCreateRoomClick: () -> Unit,
     onLogout: () -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Trang chủ, 1: Bạn bè, 2: Hồ sơ (M14)
+    var selectedTab by remember { mutableIntStateOf(0) }
     var showCodeDialog by remember { mutableStateOf(false) }
     var inputCode by remember { mutableStateOf("") }
+    var codeError by remember { mutableStateOf("") }
+    var isJoiningCode by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = VhbBg,
@@ -63,15 +72,22 @@ fun MainHomeScreen(
                     userName = userName,
                     userFaculty = userFaculty,
                     rooms = rooms,
+                    roomsError = roomsError,
+                    onRefreshRooms = onRefreshRooms,
                     onJoinRoom = { onJoinRoom(it, RoomRole.LISTENER) },
                     onCreateRoomClick = onCreateRoomClick,
-                    onOpenCodeDialog = { showCodeDialog = true }
+                    onOpenCodeDialog = {
+                        inputCode = ""
+                        codeError = ""
+                        showCodeDialog = true
+                    }
                 )
                 1 -> FriendsTabContent()
                 2 -> ProfileScreen(
                     userName = userName,
                     userEmail = userEmail,
                     userFaculty = userFaculty,
+                    onProfileUpdated = onProfileUpdated,
                     onLogout = onLogout
                 )
             }
@@ -80,30 +96,54 @@ fun MainHomeScreen(
 
     if (showCodeDialog) {
         AlertDialog(
-            onDismissRequest = { showCodeDialog = false },
+            onDismissRequest = { if (!isJoiningCode) showCodeDialog = false },
             title = { Text("Nhập mã phòng riêng tư") },
             text = {
-                OutlinedTextField(
-                    value = inputCode,
-                    onValueChange = { if (it.length <= 6) inputCode = it.uppercase() },
-                    placeholder = { Text("Mã 6 ký tự") },
-                    singleLine = true
-                )
+                Column {
+                    OutlinedTextField(
+                        value = inputCode,
+                        onValueChange = {
+                            if (it.length <= 6) {
+                                inputCode = it.uppercase()
+                                codeError = ""
+                            }
+                        },
+                        placeholder = { Text("Mã 6 ký tự") },
+                        singleLine = true
+                    )
+                    if (codeError.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(codeError, color = VhbRed, fontSize = 12.sp)
+                    }
+                }
             },
             confirmButton = {
                 Button(
+                    enabled = !isJoiningCode,
                     onClick = {
-                        val found = rooms.firstOrNull { it.isPrivate }
-                        if (found != null && inputCode.length == 6) {
-                            showCodeDialog = false
-                            onJoinRoom(found, RoomRole.LISTENER)
+                        val cleaned = inputCode.trim().uppercase()
+                        if (cleaned.length != 6 || !cleaned.all { it.isLetterOrDigit() }) {
+                            codeError = "Mã mời phải gồm đúng 6 ký tự chữ hoặc số"
+                            return@Button
                         }
+                        isJoiningCode = true
+                        onJoinByCode(
+                            cleaned,
+                            { err ->
+                                isJoiningCode = false
+                                codeError = err
+                            },
+                            {
+                                isJoiningCode = false
+                                showCodeDialog = false
+                            }
+                        )
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = VhbNavy)
-                ) { Text("Vào phòng") }
+                ) { Text(if (isJoiningCode) "Đang kiểm tra..." else "Vào phòng") }
             },
             dismissButton = {
-                TextButton(onClick = { showCodeDialog = false }) { Text("Hủy") }
+                TextButton(enabled = !isJoiningCode, onClick = { showCodeDialog = false }) { Text("Hủy") }
             }
         )
     }
@@ -114,6 +154,8 @@ private fun HomeTabContent(
     userName: String,
     userFaculty: String,
     rooms: List<RoomItem>,
+    roomsError: String?,
+    onRefreshRooms: () -> Unit,
     onJoinRoom: (RoomItem) -> Unit,
     onCreateRoomClick: () -> Unit,
     onOpenCodeDialog: () -> Unit
@@ -124,8 +166,9 @@ private fun HomeTabContent(
     val avatarInitial = userName.trim().firstOrNull()?.uppercase() ?: "U"
 
     val filteredRooms = rooms.filter {
-        (selectedTopic == "Tất cả" || it.topic == selectedTopic) &&
-                (searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true))
+        !it.isPrivate &&
+            (selectedTopic == "Tất cả" || it.topic == selectedTopic) &&
+            (searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true))
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -148,10 +191,15 @@ private fun HomeTabContent(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Phòng đang mở", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 }
-                Box(
-                    modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFC2185B)),
-                    contentAlignment = Alignment.Center
-                ) { Text(avatarInitial, color = Color.White, fontWeight = FontWeight.Bold) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onRefreshRooms) {
+                        Text("Làm mới", color = Color.White, fontSize = 12.sp)
+                    }
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFC2185B)),
+                        contentAlignment = Alignment.Center
+                    ) { Text(avatarInitial, color = Color.White, fontWeight = FontWeight.Bold) }
+                }
             }
         }
 
@@ -181,6 +229,23 @@ private fun HomeTabContent(
             }
             Spacer(modifier = Modifier.height(14.dp))
 
+            if (roomsError != null) {
+                Surface(
+                    color = Color(0xFFFFEBEE),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(roomsError, color = VhbRed, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = onRefreshRooms) { Text("Thử lại", color = VhbNavy) }
+                    }
+                }
+            }
+
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(filteredRooms) { room ->
                     val isFull = room.currentUsers >= room.maxUsers
@@ -194,13 +259,12 @@ private fun HomeTabContent(
                             Box(
                                 modifier = Modifier.size(44.dp).clip(CircleShape).background(room.color),
                                 contentAlignment = Alignment.Center
-                            ) { Text(room.name.first().toString(), color = Color.White, fontWeight = FontWeight.Bold) }
+                            ) { Text(room.name.firstOrNull()?.toString() ?: "R", color = Color.White, fontWeight = FontWeight.Bold) }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(room.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 val sub = buildString {
                                     append(room.topic)
-                                    if (room.isPrivate) append(" · Riêng tư")
                                     if (isFull) append(" · Đầy")
                                 }
                                 Text(sub, color = Color.Gray, fontSize = 13.sp)
@@ -239,10 +303,115 @@ private fun HomeTabContent(
 
 @Composable
 private fun FriendsTabContent() {
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text("Bạn bè", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = VhbNavy)
-        Spacer(modifier = Modifier.height(16.dp))
-        Text("Danh sách bạn bè cùng trường sẽ hiển thị tại đây.", color = Color.Gray)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var data by remember { mutableStateOf<FriendsData?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    fun reload() {
+        scope.launch {
+            NetworkClient.fetchFriends()
+                .onSuccess { data = it; errorMsg = null }
+                .onFailure { errorMsg = it.message }
+        }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Bạn bè cùng trường", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = VhbNavy)
+            TextButton(onClick = { reload() }) { Text("Làm mới", color = VhbNavy) }
+        }
+        if (errorMsg != null) {
+            Text(errorMsg!!, color = VhbRed, fontSize = 13.sp)
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val friendsData = data
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (friendsData != null && friendsData.incoming.isNotEmpty()) {
+                item { Text("Lời mời kết bạn (${friendsData.incoming.size})", fontWeight = FontWeight.Bold, color = VhbNavy) }
+                items(friendsData.incoming) { u ->
+                    Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(u.name, fontWeight = FontWeight.Bold)
+                                Text(u.faculty, fontSize = 12.sp, color = Color.Gray)
+                            }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        NetworkClient.respondFriendRequest(u.email, true).onSuccess {
+                                            Toast.makeText(context, "Đã kết bạn với ${u.name}", Toast.LENGTH_SHORT).show()
+                                            reload()
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = VhbGreen),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("Chấp nhận", fontSize = 12.sp) }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        NetworkClient.respondFriendRequest(u.email, false).onSuccess { reload() }
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("Từ chối", fontSize = 12.sp, color = VhbRed) }
+                        }
+                    }
+                }
+            }
+
+            item { Text("Danh sách bạn bè (${friendsData?.friends?.size ?: 0})", fontWeight = FontWeight.Bold, color = VhbNavy) }
+            if (friendsData == null || friendsData.friends.isEmpty()) {
+                item { Text("Chưa có bạn bè nào.", color = Color.Gray, fontSize = 13.sp) }
+            } else {
+                items(friendsData.friends) { u ->
+                    Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(u.name, fontWeight = FontWeight.Bold)
+                            Text("${u.faculty} · ${u.email}", fontSize = 12.sp, color = Color.Gray)
+                        }
+                    }
+                }
+            }
+
+            if (friendsData != null && friendsData.suggestions.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Gợi ý bạn cùng trường", fontWeight = FontWeight.Bold, color = VhbNavy)
+                }
+                items(friendsData.suggestions) { u ->
+                    Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(u.name, fontWeight = FontWeight.Bold)
+                                Text(u.faculty, fontSize = 12.sp, color = Color.Gray)
+                            }
+                            Button(
+                                enabled = !u.sent,
+                                onClick = {
+                                    scope.launch {
+                                        NetworkClient.sendFriendRequest(u.email).onSuccess {
+                                            Toast.makeText(context, "Đã gửi lời mời tới ${u.name}", Toast.LENGTH_SHORT).show()
+                                            reload()
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = VhbNavy)
+                            ) { Text(if (u.sent) "Đã gửi" else "Kết bạn", fontSize = 12.sp) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -251,8 +420,17 @@ fun ProfileScreen(
     userName: String,
     userEmail: String,
     userFaculty: String,
+    onProfileUpdated: (AuthUser) -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showEditDialog by remember { mutableStateOf(false) }
+    var editName by remember(userName) { mutableStateOf(userName) }
+    var editFaculty by remember(userFaculty) { mutableStateOf(userFaculty) }
+    var editError by remember { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
+
     val avatarInitial = userName.trim().firstOrNull()?.uppercase() ?: "U"
     Column(modifier = Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(modifier = Modifier.height(24.dp))
@@ -263,12 +441,83 @@ fun ProfileScreen(
         Spacer(modifier = Modifier.height(12.dp))
         Text(userName, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text("$userFaculty · $userEmail", color = Color.Gray, fontSize = 14.sp)
+        Spacer(modifier = Modifier.height(20.dp))
+        Button(
+            onClick = {
+                editName = userName
+                editFaculty = userFaculty
+                editError = ""
+                showEditDialog = true
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = VhbNavy),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("Chỉnh sửa hồ sơ", fontWeight = FontWeight.Bold) }
         Spacer(modifier = Modifier.weight(1f))
         OutlinedButton(
             onClick = onLogout,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().height(50.dp)
         ) { Text("Đăng xuất", color = VhbRed, fontWeight = FontWeight.Bold) }
+    }
+
+    if (showEditDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isSaving) showEditDialog = false },
+            title = { Text("Chỉnh sửa hồ sơ") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { if (it.length <= 50) { editName = it; editError = "" } },
+                        label = { Text("Tên hiển thị") },
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = editFaculty,
+                        onValueChange = { if (it.length <= 80) { editFaculty = it; editError = "" } },
+                        label = { Text("Khoa") },
+                        singleLine = true
+                    )
+                    if (editError.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(editError, color = VhbRed, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSaving,
+                    onClick = {
+                        when {
+                            editName.isBlank() -> editError = "Vui lòng nhập tên hiển thị"
+                            editFaculty.isBlank() -> editError = "Vui lòng nhập tên Khoa"
+                            else -> {
+                                isSaving = true
+                                scope.launch {
+                                    NetworkClient.updateProfile(editName.trim(), editFaculty.trim())
+                                        .onSuccess { updated ->
+                                            isSaving = false
+                                            showEditDialog = false
+                                            onProfileUpdated(updated)
+                                            Toast.makeText(context, "Đã lưu hồ sơ!", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .onFailure {
+                                            isSaving = false
+                                            editError = it.message ?: "Không lưu được hồ sơ"
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = VhbNavy)
+                ) { Text(if (isSaving) "Đang lưu..." else "Lưu") }
+            },
+            dismissButton = {
+                TextButton(enabled = !isSaving, onClick = { showEditDialog = false }) { Text("Hủy") }
+            }
+        )
     }
 }
 
@@ -365,7 +614,6 @@ fun CreateRoomScreen(
                 if (name.trim().length < 3) {
                     errorMessage = "Tên phòng phải từ 3 đến 50 ký tự"
                 } else {
-                    val code = if (isPrivate) "VHB123" else ""
                     onRoomCreated(
                         RoomItem(
                             id = System.currentTimeMillis().toString(),
@@ -374,7 +622,7 @@ fun CreateRoomScreen(
                             description = description.trim(),
                             currentUsers = 1,
                             isPrivate = isPrivate,
-                            inviteCode = code,
+                            inviteCode = "",
                             color = VhbNavy
                         )
                     )
