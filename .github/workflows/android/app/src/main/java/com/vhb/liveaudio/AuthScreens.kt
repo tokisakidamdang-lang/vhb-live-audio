@@ -14,6 +14,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
+internal val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+internal fun isValidEmail(email: String): Boolean {
+    val trimmed = email.trim()
+    if (trimmed.contains("..") || trimmed.contains(" ")) return false
+    return EMAIL_REGEX.matches(trimmed)
+}
+
 @Composable
 fun LoginScreen(
     onLoginSuccess: (AuthUser) -> Unit,
@@ -62,9 +70,15 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(20.dp))
         Button(
             onClick = {
-                if (email.isBlank() || password.isBlank()) {
-                    errorMessage = "Vui lòng nhập đủ email và mật khẩu"
-                    return@Button
+                when {
+                    email.isBlank() || password.isBlank() -> {
+                        errorMessage = "Vui lòng nhập đủ email và mật khẩu"
+                        return@Button
+                    }
+                    !isValidEmail(email) -> {
+                        errorMessage = "Email không hợp lệ"
+                        return@Button
+                    }
                 }
                 isLoading = true
                 scope.launch {
@@ -112,8 +126,8 @@ fun RegisterScreen(
 
         OutlinedTextField(
             value = name,
-            onValueChange = { name = it; errorMessage = "" },
-            label = { Text("Tên hiển thị") },
+            onValueChange = { if (it.length <= 50) { name = it; errorMessage = "" } },
+            label = { Text("Tên hiển thị (tối đa 50 ký tự)") },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
@@ -122,7 +136,7 @@ fun RegisterScreen(
 
         OutlinedTextField(
             value = faculty,
-            onValueChange = { faculty = it; errorMessage = "" },
+            onValueChange = { if (it.length <= 80) { faculty = it; errorMessage = "" } },
             label = { Text("Khoa (VD: Công nghệ thông tin, Kinh tế...)") },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
@@ -160,9 +174,11 @@ fun RegisterScreen(
             onClick = {
                 when {
                     name.isBlank() -> errorMessage = "Vui lòng nhập tên hiển thị"
+                    name.trim().length > 50 -> errorMessage = "Tên hiển thị tối đa 50 ký tự"
                     faculty.isBlank() -> errorMessage = "Vui lòng nhập tên Khoa"
-                    !email.contains("@") || !email.contains(".") -> errorMessage = "Email không hợp lệ"
-                    password.length < 6 -> errorMessage = "Mật khẩu phải từ 6 ký tự trở lên"
+                    !isValidEmail(email) -> errorMessage = "Email không hợp lệ"
+                    password.isBlank() || password.trim().length < 6 ->
+                        errorMessage = "Mật khẩu phải từ 6 ký tự trở lên và không chỉ gồm khoảng trắng"
                     else -> {
                         isLoading = true
                         scope.launch {
