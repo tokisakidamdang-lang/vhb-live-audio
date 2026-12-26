@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -42,14 +43,28 @@ fun VhbLiveAudioApp() {
     var currentRole by remember { mutableStateOf(RoomRole.LISTENER) }
     var currentLkUrl by remember { mutableStateOf("") }
     var currentLkToken by remember { mutableStateOf("") }
+    var roomsError by remember { mutableStateOf<String?>(null) }
 
     val rooms = remember { mutableStateListOf<RoomItem>() }
 
+    suspend fun loadRooms() {
+        NetworkClient.fetchRooms()
+            .onSuccess { serverRooms ->
+                roomsError = null
+                rooms.clear()
+                rooms.addAll(serverRooms)
+            }
+            .onFailure { err ->
+                roomsError = err.message ?: "Không tải được danh sách phòng"
+            }
+    }
+
     LaunchedEffect(currentScreen) {
         if (currentScreen == "M06") {
-            val serverRooms = NetworkClient.fetchRooms()
-            rooms.clear()
-            rooms.addAll(serverRooms)
+            while (currentScreen == "M06") {
+                loadRooms()
+                delay(5000)
+            }
         }
     }
 
@@ -95,10 +110,12 @@ fun VhbLiveAudioApp() {
                         userEmail = user?.email ?: "",
                         userFaculty = user?.faculty ?: "Sinh viên VHB",
                         rooms = rooms,
+                        roomsError = roomsError,
+                        onRefreshRooms = { scope.launch { loadRooms() } },
                         onJoinRoom = { room, _ ->
                             if (user == null) return@MainHomeScreen
                             scope.launch {
-                                val res = NetworkClient.joinRoom(room.id, user.email, user.name)
+                                val res = NetworkClient.joinRoom(room.id)
                                 res.onSuccess { joined ->
                                     selectedRoom = joined.room
                                     currentRole = RoomRole.LISTENER
@@ -110,8 +127,28 @@ fun VhbLiveAudioApp() {
                                 }
                             }
                         },
+                        onJoinByCode = { code, onError, onSuccess ->
+                            scope.launch {
+                                NetworkClient.joinRoomByCode(code)
+                                    .onSuccess { joined ->
+                                        onSuccess()
+                                        selectedRoom = joined.room
+                                        currentRole = RoomRole.LISTENER
+                                        currentLkUrl = joined.livekitUrl
+                                        currentLkToken = joined.token
+                                        currentScreen = "M09"
+                                    }
+                                    .onFailure { err ->
+                                        onError(err.message ?: "Mã mời không đúng")
+                                    }
+                            }
+                        },
+                        onProfileUpdated = { updated ->
+                            currentUser = updated
+                        },
                         onCreateRoomClick = { currentScreen = "M07" },
                         onLogout = {
+                            NetworkClient.clearSession()
                             currentUser = null
                             currentScreen = "M01"
                         }
@@ -120,22 +157,15 @@ fun VhbLiveAudioApp() {
             }
         }
         "ADMIN" -> {
-            val adminEmail = currentUser?.email ?: ""
-            AdminPanelScreen(
-                adminEmail = adminEmail,
-                onBack = { currentScreen = "M06" }
-            )
+            AdminPanelScreen(onBack = { currentScreen = "M06" })
         }
         "M07" -> CreateRoomScreen(
             onBack = { currentScreen = "M06" },
             onRoomCreated = { newRoom ->
-                val user = currentUser ?: return@CreateRoomScreen
                 scope.launch {
                     val res = NetworkClient.createRoom(
                         name = newRoom.name,
                         topic = newRoom.topic,
-                        hostEmail = user.email,
-                        hostName = user.name,
                         isPrivate = newRoom.isPrivate
                     )
                     res.onSuccess { created ->
@@ -165,17 +195,21 @@ fun VhbLiveAudioApp() {
 }
 
 @Composable
-fun AdminPanelScreen(adminEmail: String, onBack: () -> Unit) {
+fun AdminPanelScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val users = remember { mutableStateListOf<AuthUser>() }
 
     fun reload() {
         scope.launch {
-            NetworkClient.fetchAllUsers(adminEmail).onSuccess {
-                users.clear()
-                users.addAll(it)
-            }
+            NetworkClient.fetchAllUsers()
+                .onSuccess {
+                    users.clear()
+                    users.addAll(it)
+                }
+                .onFailure {
+                    Toast.makeText(context, it.message ?: "Không tải được danh sách", Toast.LENGTH_SHORT).show()
+                }
         }
     }
 
@@ -211,10 +245,13 @@ fun AdminPanelScreen(adminEmail: String, onBack: () -> Unit) {
                             Button(
                                 onClick = {
                                     scope.launch {
-                                        NetworkClient.toggleLockUser(adminEmail, u.email, !u.isLocked)
+                                        NetworkClient.toggleLockUser(u.email, !u.isLocked)
                                             .onSuccess {
                                                 Toast.makeText(context, if (!u.isLocked) "Đã khóa" else "Đã mở khóa", Toast.LENGTH_SHORT).show()
                                                 reload()
+                                            }
+                                            .onFailure {
+                                                Toast.makeText(context, it.message ?: "Thao tác thất bại", Toast.LENGTH_SHORT).show()
                                             }
                                     }
                                 },
