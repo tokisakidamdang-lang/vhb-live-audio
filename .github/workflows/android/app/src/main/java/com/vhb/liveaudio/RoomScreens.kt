@@ -19,12 +19,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.livekit.android.LiveKit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @Composable
@@ -38,12 +42,14 @@ fun RoomScreen(
     onLeave: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
     var myRole by remember { mutableStateOf(initialRole) }
     var isMicOn by remember { mutableStateOf(false) }
     var audioStatus by remember { mutableStateOf("Đang kết nối âm thanh...") }
     var chatInput by remember { mutableStateOf("") }
+    var hasLeft by remember { mutableStateOf(false) }
     val messages = remember { mutableStateListOf<ChatMsg>() }
     val participants = remember { mutableStateListOf<RoomParticipant>() }
 
@@ -67,8 +73,10 @@ fun RoomScreen(
     }
 
     fun leaveCleanly() {
+        if (hasLeft) return
+        hasLeft = true
         scope.launch {
-            NetworkClient.leaveRoom(room.id, currentUserEmail)
+            NetworkClient.leaveRoom(room.id)
             NetworkClient.disconnectChat()
             lkRoom.disconnect()
             onLeave()
@@ -78,6 +86,7 @@ fun RoomScreen(
     LaunchedEffect(room.id, livekitToken) {
         NetworkClient.connectChat(
             roomId = room.id,
+            userEmail = currentUserEmail,
             onMessage = { msg -> scope.launch { messages.add(msg) } },
             onParticipants = { list ->
                 scope.launch {
@@ -117,6 +126,7 @@ fun RoomScreen(
             },
             onRoomClosed = {
                 scope.launch {
+                    hasLeft = true
                     Toast.makeText(context, "Host đã đóng phòng", Toast.LENGTH_SHORT).show()
                     NetworkClient.disconnectChat()
                     lkRoom.disconnect()
@@ -148,8 +158,15 @@ fun RoomScreen(
         }
     }
 
+    // Tự động gửi yêu cầu rời phòng khi thoát màn hình / tắt app (lỗi 4)
     DisposableEffect(Unit) {
         onDispose {
+            if (!hasLeft) {
+                hasLeft = true
+                CoroutineScope(Dispatchers.IO).launch {
+                    NetworkClient.leaveRoom(room.id)
+                }
+            }
             NetworkClient.disconnectChat()
             lkRoom.disconnect()
             lkRoom.release()
@@ -173,6 +190,37 @@ fun RoomScreen(
             }
             OutlinedButton(onClick = { leaveCleanly() }, shape = RoundedCornerShape(12.dp)) {
                 Text("Rời", color = VhbNavy, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Hiển thị mã mời cho phòng riêng tư (lỗi 2b)
+        if (room.isPrivate && room.inviteCode.isNotBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                color = Color(0xFFE6EAF5),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Mã mời phòng riêng tư: ${room.inviteCode}",
+                        color = VhbNavy,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    TextButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(room.inviteCode))
+                            Toast.makeText(context, "Đã sao chép mã: ${room.inviteCode}", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Sao chép", color = VhbNavy, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
 
@@ -211,7 +259,7 @@ fun RoomScreen(
                             Button(
                                 onClick = {
                                     scope.launch {
-                                        NetworkClient.setParticipantRole(room.id, currentUserEmail, p.email, nextRole)
+                                        NetworkClient.setParticipantRole(room.id, p.email, nextRole)
                                     }
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
